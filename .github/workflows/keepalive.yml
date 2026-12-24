@@ -1,0 +1,36 @@
+name: 仓库自动保活
+
+on:
+  schedule:
+    - cron: '37 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: keepalive
+
+jobs:
+  keepalive:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 连续 45 天无提交时创建空提交
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          head=$(gh api "$repo/commits/main")
+          last=$(jq -er '.commit.committer.date' <<< "$head")
+          age=$(( $(date +%s) - $(date -d "$last" +%s) ))
+          echo "Latest commit: $last ($age seconds ago)"
+          if (( age < 45 * 86400 )); then
+            echo "No keepalive needed"
+            exit 0
+          fi
+          parent=$(jq -er '.sha' <<< "$head")
+          tree=$(jq -er '.commit.tree.sha' <<< "$head")
+          sha=$(gh api -X POST "$repo/git/commits" -f message='chore: keep scheduled workflows active' -f tree="$tree" -f "parents[]=$parent" --jq .sha)
+          gh api -X PATCH "$repo/git/refs/heads/main" -f sha="$sha" -F force=false --jq .object.sha
